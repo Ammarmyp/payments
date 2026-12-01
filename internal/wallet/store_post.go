@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -140,9 +141,17 @@ func validatePost(params PostLedgerTransactionParams) error {
 		}
 		switch e.Direction {
 		case EntryDirectionDebit:
-			t.debit += e.Amount
+			sum, err := addAmount(t.debit, e.Amount)
+			if err != nil {
+				return err
+			}
+			t.debit = sum
 		case EntryDirectionCredit:
-			t.credit += e.Amount
+			sum, err := addAmount(t.credit, e.Amount)
+			if err != nil {
+				return err
+			}
+			t.credit = sum
 		}
 	}
 
@@ -152,6 +161,15 @@ func validatePost(params PostLedgerTransactionParams) error {
 		}
 	}
 	return nil
+}
+
+// addAmount returns a+b, or ErrAmountOverflow if the sum would wrap int64.
+// Callers must pass non-negative b (Entry Amounts are validated positive first).
+func addAmount(a, b int64) (int64, error) {
+	if b > 0 && a > math.MaxInt64-b {
+		return 0, ErrAmountOverflow
+	}
+	return a + b, nil
 }
 
 func mapPostError(err error) error {

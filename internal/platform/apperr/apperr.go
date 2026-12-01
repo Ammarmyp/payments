@@ -17,7 +17,9 @@ const (
 	NotFound           Code = "not_found"
 	FailedPrecondition Code = "failed_precondition"
 	Conflict           Code = "conflict"
-	Internal           Code = "internal"
+	// Unavailable means the attempt did not commit; safe to retry later.
+	Unavailable Code = "unavailable"
+	Internal    Code = "internal"
 )
 
 // Sentinels for errors.Is. Use New/Wrap when the client needs a specific message.
@@ -96,6 +98,27 @@ func (v *ValidationError) Err() error {
 func (v *ValidationError) Error() string {
 	fields := slices.Sorted(maps.Keys(v.Fields))
 	return "invalid input: " + strings.Join(fields, ", ")
+}
+
+// RuleError means the request was valid but breaks a business rule, such as
+// spending more than a wallet holds. Code is a stable reason clients can
+// branch on (for example insufficient_funds).
+type RuleError struct {
+	Code    string
+	Message string
+}
+
+// NewRule returns a RuleError. Declare one per rule as a package variable and
+// wrap it for detail: fmt.Errorf("account %s: %w", id, errRule).
+func NewRule(code, message string) *RuleError {
+	return &RuleError{Code: code, Message: message}
+}
+
+func (e *RuleError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
 }
 
 // AsError maps err to an *Error when possible.

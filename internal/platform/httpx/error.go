@@ -36,12 +36,15 @@ func (e *requestError) Error() string { return e.msg }
 func classify(err error) (int, string) {
 	var reqErr *requestError
 	var valErr *apperr.ValidationError
+	var ruleErr *apperr.RuleError
 	var appErr *apperr.Error
 	switch {
 	case errors.As(err, &reqErr):
 		return reqErr.status, reqErr.code
 	case errors.As(err, &valErr):
 		return http.StatusUnprocessableEntity, "invalid_input"
+	case errors.As(err, &ruleErr) && ruleErr != nil:
+		return http.StatusUnprocessableEntity, ruleErr.Code
 	case errors.As(err, &appErr) && appErr != nil:
 		return statusFor(appErr.Code), string(appErr.Code)
 	case errors.Is(err, apperr.ErrNotFound):
@@ -62,7 +65,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 		d.Fields = valErr.Fields
 		d.Message = valErr.Error()
 	}
-	if status >= http.StatusInternalServerError {
+	if status == http.StatusInternalServerError {
 		slog.ErrorContext(r.Context(), "request failed", "err", err, "code", code)
 		d.Message = "internal server error"
 	}
@@ -73,6 +76,10 @@ func clientMessage(err error) string {
 	var appErr *apperr.Error
 	if errors.As(err, &appErr) && appErr != nil && appErr.Message != "" {
 		return appErr.Message
+	}
+	var ruleErr *apperr.RuleError
+	if errors.As(err, &ruleErr) && ruleErr != nil && ruleErr.Message != "" {
+		return ruleErr.Message
 	}
 	if err == nil {
 		return ""
@@ -98,9 +105,11 @@ func statusFor(code apperr.Code) int {
 	case apperr.NotFound:
 		return http.StatusNotFound
 	case apperr.FailedPrecondition:
-		return http.StatusPreconditionFailed
+		return http.StatusUnprocessableEntity
 	case apperr.Conflict:
 		return http.StatusConflict
+	case apperr.Unavailable:
+		return http.StatusServiceUnavailable
 	case apperr.Internal:
 		return http.StatusInternalServerError
 	default:

@@ -41,7 +41,7 @@ func TestErrorMapsApplicationCodes(t *testing.T) {
 		{
 			name:   "failed_precondition",
 			err:    apperr.New(apperr.FailedPrecondition, "not ready"),
-			status: http.StatusPreconditionFailed,
+			status: http.StatusUnprocessableEntity,
 			code:   "failed_precondition",
 			msg:    "not ready",
 		},
@@ -51,6 +51,27 @@ func TestErrorMapsApplicationCodes(t *testing.T) {
 			status: http.StatusConflict,
 			code:   "conflict",
 			msg:    "already exists",
+		},
+		{
+			name:   "unavailable",
+			err:    apperr.New(apperr.Unavailable, "try again later"),
+			status: http.StatusServiceUnavailable,
+			code:   "unavailable",
+			msg:    "try again later",
+		},
+		{
+			name:   "rule",
+			err:    apperr.NewRule("insufficient_funds", "insufficient funds"),
+			status: http.StatusUnprocessableEntity,
+			code:   "insufficient_funds",
+			msg:    "insufficient funds",
+		},
+		{
+			name:   "wrapped_rule",
+			err:    fmt.Errorf("wallet A1: %w", apperr.NewRule("insufficient_funds", "insufficient funds")),
+			status: http.StatusUnprocessableEntity,
+			code:   "insufficient_funds",
+			msg:    "insufficient funds",
 		},
 		{
 			name:   "internal",

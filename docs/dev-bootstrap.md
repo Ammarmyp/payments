@@ -25,8 +25,9 @@ That starts Postgres/Redis/NATS (`docker compose up -d --wait`) and applies Wall
 Then in separate terminals:
 
 ```powershell
-make run-wallet   # listens on :8081 — needs DATABASE_URL
-make test         # needs TEST_DATABASE_URL
+make run-wallet          # listens on :8081 — needs DATABASE_URL
+make test                # no-Docker smoke; Postgres suites skip
+make test-integration    # needs Postgres + TEST_DATABASE_URL
 ```
 
 Smoke the process: `GET http://localhost:8081/healthz` and `GET http://localhost:8081/readyz`.
@@ -44,7 +45,8 @@ Smoke the process: `GET http://localhost:8081/healthz` and `GET http://localhost
 | `make migrate-new name=...` | Create a new migration pair |
 | `make sqlc` | Regenerate Wallet sqlc from migrations + queries |
 | `make run-wallet` | Build `bin/wallet` (git `VERSION` ldflags) then run it |
-| `make test` | `go test ./...` with `TEST_DATABASE_URL` |
+| `make test` | Clears `REQUIRE_DB` and `TEST_DATABASE_URL`, then `go test ./...` so Postgres suites skip |
+| `make test-integration` | Requires `TEST_DATABASE_URL` in `.env`, sets `REQUIRE_DB=1`, then `go test ./...` |
 
 ## Env vars (`.env`)
 
@@ -58,7 +60,8 @@ Smoke the process: `GET http://localhost:8081/healthz` and `GET http://localhost
 | `DATABASE_MAX_CONNS` | Wallet process (default `10`, range 1–100) |
 | `LOG_LEVEL` | Wallet process (`debug`/`info`/`warn`/`error`, default `info`) |
 | `LOG_FORMAT` | Wallet process (`text` or `json`; default `text` in development, `json` in production) |
-| `TEST_DATABASE_URL` | Integration tests |
+| `TEST_DATABASE_URL` | Integration tests (`make test-integration`) |
+| `REQUIRE_DB` | Set to `1` by `make test-integration` / CI so a missing `TEST_DATABASE_URL` fails instead of skips. Do not put this in `.env`. |
 
 Do not put real secrets in `.env.example`. `.env` is gitignored.
 

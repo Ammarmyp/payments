@@ -241,6 +241,49 @@ func TestEntriesAreAppendOnly(t *testing.T) {
 	}
 }
 
+func TestAccountEconomicFieldsAreImmutable(t *testing.T) {
+	conn := connect(t)
+	ctx := context.Background()
+	_, accountID := seedAccounts(t, conn)
+
+	cases := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{name: "currency", sql: `UPDATE accounts SET currency = 'ETB' WHERE id = $1`, args: []any{accountID}},
+		{name: "normal_balance", sql: `UPDATE accounts SET normal_balance = 'debit' WHERE id = $1`, args: []any{accountID}},
+		{name: "kind", sql: `UPDATE accounts SET kind = 'system' WHERE id = $1`, args: []any{accountID}},
+		{name: "owner_id", sql: `UPDATE accounts SET owner_id = $2 WHERE id = $1`, args: []any{accountID, uuid.New()}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := conn.Exec(ctx, tc.sql, tc.args...)
+			if err == nil {
+				t.Fatalf("expected UPDATE of %s to fail", tc.name)
+			}
+			if !isPGCode(err, "23001") { // restrict_violation
+				t.Fatalf("expected restrict_violation on UPDATE accounts.%s, got %v", tc.name, err)
+			}
+		})
+	}
+
+	_, err := conn.Exec(ctx, `UPDATE accounts SET name = 'renamed wallet' WHERE id = $1`, accountID)
+	if err != nil {
+		t.Fatalf("updating name should succeed: %v", err)
+	}
+
+	var name string
+	err = conn.QueryRow(ctx, `SELECT name FROM accounts WHERE id = $1`, accountID).Scan(&name)
+	if err != nil {
+		t.Fatalf("select name: %v", err)
+	}
+	if name != "renamed wallet" {
+		t.Fatalf("name = %q, want renamed wallet", name)
+	}
+}
+
 func TestLedgerTransactionCreatedAtDefaults(t *testing.T) {
 	conn := connect(t)
 	ctx := context.Background()

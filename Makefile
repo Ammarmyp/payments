@@ -16,7 +16,7 @@ MIGRATE := migrate -path db/$(SERVICE)/migrations -database "$(DB_URL)"
 # Stamped into binaries via -ldflags (see run-wallet).
 VERSION ?= $(shell git describe --always --dirty)
 
-.PHONY: bootstrap up down migrate-up migrate-down migrate-version migrate-new sqlc test run-wallet
+.PHONY: bootstrap up down migrate-up migrate-down migrate-version migrate-new sqlc test test-integration run-wallet
 
 define require_env_file
 $(if $(wildcard .env),,$(error missing .env — copy .env.example to .env))
@@ -35,7 +35,8 @@ endef
 # One-shot reopen: infra + migrations.
 bootstrap: up migrate-up
 	@echo Ready. Run Wallet with: make run-wallet
-	@echo Run tests with:      make test
+	@echo Smoke tests (no DB): make test
+	@echo Integration tests:   make test-integration
 
 up:
 	docker compose up -d --wait
@@ -65,9 +66,15 @@ migrate-new:
 sqlc:
 	sqlc generate
 
+# Unit-friendly: clear DB gate env so Postgres suites skip even if .env exports them.
+# PowerShell clears vars (POSIX VAR=cmd and Make 3.81 empty overrides are unreliable on Windows).
 test:
+	powershell -NoProfile -Command "$$env:REQUIRE_DB=''; $$env:TEST_DATABASE_URL=''; go test ./..."
+
+# Required integration: fail if TEST_DATABASE_URL is missing (Go) or unset in .env (Make).
+test-integration:
 	$(call require_test_database_url)
-	go test ./...
+	powershell -NoProfile -Command "$$env:REQUIRE_DB='1'; go test ./..."
 
 # Build then run Wallet against the local database, stamped with VERSION.
 run-wallet:

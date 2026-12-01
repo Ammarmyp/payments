@@ -324,3 +324,119 @@ func TestLedgerTransactionCreatedAtDefaults(t *testing.T) {
 		t.Fatal("expected created_at default to be set")
 	}
 }
+
+func TestCommittedLedgerTransactionRejectsNewEntries(t *testing.T) {
+	conn := connect(t)
+	ctx := context.Background()
+	txID, _ := postBalanced(t, conn, "finalized", 40)
+	systemAccount, ownedAccount := seedAccounts(t, conn)
+
+	// New session: stapling a balanced pair onto last week's receipt must fail.
+	other := connect(t)
+	_, err := other.Exec(ctx, `
+		INSERT INTO entries (transaction_id, account_id, direction, amount, currency)
+		VALUES
+			($1, $2, 'debit', 7, 'USD'),
+			($1, $3, 'credit', 7, 'USD')
+	`, txID, systemAccount, ownedAccount)
+	if err == nil {
+		t.Fatal("expected insert into committed Ledger Transaction to fail")
+	}
+	if !isPGCode(err, "23001") { // restrict_violation
+		t.Fatalf("expected restrict_violation, got %v", err)
+	}
+
+	var n int
+	err = conn.QueryRow(ctx, `SELECT count(*) FROM entries WHERE transaction_id = $1`, txID).Scan(&n)
+	if err != nil {
+		t.Fatalf("count entries: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("entry count = %d, want 2 (composition frozen)", n)
+	}
+}
+
+func TestLedgerTransactionRollbackLeavesNoRows(t *testing.T) {
+	conn := connect(t)
+	ctx := context.Background()
+	systemAccount, ownedAccount := seedAccounts(t, conn)
+	txID := uuid.New()
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO transactions (id, description) VALUES ($1, 'rolled-back')
+	`, txID)
+	if err != nil {
+		t.Fatalf("insert transaction: %v", err)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO entries (transaction_id, account_id, direction, amount, currency)
+		VALUES
+			($1, $2, 'debit', 15, 'USD'),
+			($1, $3, 'credit', 15, 'USD')
+	`, txID, systemAccount, ownedAccount)
+	if err != nil {
+		t.Fatalf("insert entries: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+
+	var txCount, entryCount int
+	err = conn.QueryRow(ctx, `SELECT count(*) FROM transactions WHERE id = $1`, txID).Scan(&txCount)
+	if err != nil {
+		t.Fatalf("count transactions: %v", err)
+	}
+	err = conn.QueryRow(ctx, `SELECT count(*) FROM entries WHERE transaction_id = $1`, txID).Scan(&entryCount)
+	if err != nil {
+		t.Fatalf("count entries: %v", err)
+	}
+	if txCount != 0 || entryCount != 0 {
+		t.Fatalf("after rollback: transactions=%d entries=%d, want 0 and 0", txCount, entryCount)
+	}
+}
+
+func TestLedgerTransactionAllowsEntriesAfterSavepointRelease(t *testing.T) {
+	conn := connect(t)
+	ctx := context.Background()
+	systemAccount, ownedAccount := seedAccounts(t, conn)
+	txID := uuid.New()
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `SAVEPOINT sp_header`)
+	if err != nil {
+		t.Fatalf("savepoint: %v", err)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO transactions (id, description) VALUES ($1, 'under-savepoint')
+	`, txID)
+	if err != nil {
+		t.Fatalf("insert transaction under savepoint: %v", err)
+	}
+	_, err = tx.Exec(ctx, `RELEASE SAVEPOINT sp_header`)
+	if err != nil {
+		t.Fatalf("release savepoint: %v", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO entries (transaction_id, account_id, direction, amount, currency)
+		VALUES
+			($1, $2, 'debit', 9, 'USD'),
+			($1, $3, 'credit', 9, 'USD')
+	`, txID, systemAccount, ownedAccount)
+	if err != nil {
+		t.Fatalf("entries after released savepoint should be allowed: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+}

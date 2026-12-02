@@ -157,3 +157,27 @@ func (q *Queries) ListAccountsByOwner(ctx context.Context, ownerID *uuid.UUID) (
 	}
 	return items, nil
 }
+
+const lockAccount = `-- name: LockAccount :one
+SELECT id, owner_id, name, currency, normal_balance, created_at, kind
+FROM accounts
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// FOR NO KEY UPDATE: Payments exclude each other; does not conflict with
+// Entry FK FOR KEY SHARE (ADR-0003). Holds only for the open transaction.
+func (q *Queries) LockAccount(ctx context.Context, id uuid.UUID) (Account, error) {
+	row := q.db.QueryRow(ctx, lockAccount, id)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Name,
+		&i.Currency,
+		&i.NormalBalance,
+		&i.CreatedAt,
+		&i.Kind,
+	)
+	return i, err
+}

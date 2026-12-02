@@ -3,6 +3,7 @@ package wallet_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,5 +117,73 @@ func TestStoreLockAccountMissingIsNotFound(t *testing.T) {
 	_, err = store.LockAccount(ctx, tx, uuid.New())
 	if !errors.Is(err, wallet.ErrAccountNotFound) {
 		t.Fatalf("got %v, want ErrAccountNotFound", err)
+	}
+}
+
+// TestStoreLockAccountsInOrderNoDeadlock runs a short burst of opposite
+// argument orders (A,B) and (B,A). Canonical UUID order should yield zero 40P01.
+func TestStoreLockAccountsInOrderNoDeadlock(t *testing.T) {
+	pool := testPool(t)
+	store := wallet.NewStore(pool)
+	ctx := context.Background()
+
+	accountA := uuid.New()
+	accountB := uuid.New()
+	for _, id := range []uuid.UUID{accountA, accountB} {
+		owner := uuid.New()
+		_, err := store.CreateAccount(ctx, wallet.CreateAccountParams{
+			ID:            id,
+			OwnerID:       &owner,
+			Name:          "pair-" + id.String()[:8],
+			Currency:      "USD",
+			NormalBalance: wallet.NormalBalanceCredit,
+			Kind:          wallet.KindWallet,
+		})
+		if err != nil {
+			t.Fatalf("CreateAccount(%s): %v", id, err)
+		}
+	}
+
+	const workers = 16
+	const rounds = 8
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*rounds)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for r := 0; r < rounds; r++ {
+				first, second := accountA, accountB
+				if (i+r)%2 == 1 {
+					first, second = accountB, accountA
+				}
+				tx, err := pool.Begin(ctx)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				_, _, err = store.LockAccountsInOrder(ctx, tx, first, second)
+				if err != nil {
+					_ = tx.Rollback(ctx)
+					errCh <- err
+					return
+				}
+				if err := tx.Commit(ctx); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+			t.Fatalf("deadlock under canonical lock order: %v", err)
+		}
+		t.Fatalf("LockAccountsInOrder burst: %v", err)
 	}
 }

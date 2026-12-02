@@ -16,6 +16,14 @@ SELECT *
 FROM accounts
 WHERE id = $1;
 
+-- name: LockAccount :one
+-- FOR NO KEY UPDATE: Payments exclude each other; does not conflict with
+-- Entry FK FOR KEY SHARE (ADR-0003). Holds only for the open transaction.
+SELECT *
+FROM accounts
+WHERE id = $1
+FOR NO KEY UPDATE;
+
 -- name: GetSystemAccount :one
 SELECT *
 FROM accounts

@@ -14,7 +14,7 @@ import (
 // SettlementAccount is the System Account name that funds deposits for a Currency.
 const SettlementAccount = "settlement"
 
-// MaxAmount is the largest single deposit in minor units.
+// MaxAmount is the largest single Deposit or Payment in minor units (typo ceiling).
 const MaxAmount int64 = 100_000_000
 
 // DefaultPageSize is the Entries page size when limit is omitted.

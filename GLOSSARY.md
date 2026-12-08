@@ -24,7 +24,11 @@ _Avoid_: User, customer (inside this context)
 
 **Ledger Transaction**:
 One atomic movement of value, recorded as one or more Entries. Mistakes are corrected by posting a reversing Ledger Transaction, never by editing past rows.
-_Avoid_: Transfer (that is a different service), payment, Wallet transaction
+_Avoid_: Transfer (that is a different service), Payment (as a synonym for this record), Wallet transaction
+
+**Payment**:
+An Amount moved from one owned Account to another as one Ledger Transaction.
+_Avoid_: Transfer (that is a different service), internal transfer, wallet transfer
 
 **Entry**:
 One line of a Ledger Transaction: a positive Amount in a Currency, either debit or credit, against exactly one Account.

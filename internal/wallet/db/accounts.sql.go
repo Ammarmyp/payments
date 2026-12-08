@@ -181,3 +181,45 @@ func (q *Queries) LockAccount(ctx context.Context, id uuid.UUID) (Account, error
 	)
 	return i, err
 }
+
+const lockAccounts = `-- name: LockAccounts :many
+SELECT id, owner_id, name, currency, normal_balance, created_at, kind
+FROM accounts
+WHERE id IN ($1, $2)
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type LockAccountsParams struct {
+	ID   uuid.UUID
+	ID_2 uuid.UUID
+}
+
+// Both Account rows in ascending id order in one statement (ADR-0003).
+func (q *Queries) LockAccounts(ctx context.Context, arg LockAccountsParams) ([]Account, error) {
+	rows, err := q.db.Query(ctx, lockAccounts, arg.ID, arg.ID_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Account{}
+	for rows.Next() {
+		var i Account
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Currency,
+			&i.NormalBalance,
+			&i.CreatedAt,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -1,6 +1,10 @@
 package wallet
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/Ammarmyp/payments/internal/platform/apperr"
+)
 
 var (
 	// ErrEmptyLedgerTransaction is returned when a post has no Entries.
@@ -16,4 +20,7 @@ var (
 
 	// ErrAmountOverflow is returned when adding Entry Amounts would overflow int64.
 	ErrAmountOverflow = errors.New("wallet: amount overflow")
+
+	// ErrInsufficientFunds means the source owned Account Balance cannot cover the Amount.
+	ErrInsufficientFunds = apperr.NewRule("insufficient_funds", "insufficient funds")
 )

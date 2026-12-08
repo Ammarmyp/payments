@@ -24,6 +24,14 @@ FROM accounts
 WHERE id = $1
 FOR NO KEY UPDATE;
 
+-- name: LockAccounts :many
+-- Both Account rows in ascending id order in one statement (ADR-0003).
+SELECT *
+FROM accounts
+WHERE id IN ($1, $2)
+ORDER BY id
+FOR NO KEY UPDATE;
+
 -- name: GetSystemAccount :one
 SELECT *
 FROM accounts

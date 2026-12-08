@@ -66,42 +66,46 @@ func (s *Store) PostLedgerTransaction(ctx context.Context, params PostLedgerTran
 
 	var posted LedgerTransaction
 	err := postgres.InTx(ctx, s.pool, func(ctx context.Context, tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-
-		row, err := q.CreateTransaction(ctx, db.CreateTransactionParams{
-			ID:          params.ID,
-			Description: params.Description,
-		})
-		if err != nil {
-			return fmt.Errorf("wallet: create ledger transaction: %w", err)
-		}
-
-		entries := make([]Entry, 0, len(params.Entries))
-		for _, in := range params.Entries {
-			erow, err := q.CreateEntry(ctx, db.CreateEntryParams{
-				TransactionID: params.ID,
-				AccountID:     in.AccountID,
-				Direction:     db.EntryDirection(in.Direction),
-				Amount:        in.Amount,
-				Currency:      in.Currency,
-			})
-			if err != nil {
-				return fmt.Errorf("wallet: create entry: %w", err)
-			}
-			entry, err := entryFromDB(erow)
-			if err != nil {
-				return err
-			}
-			entries = append(entries, entry)
-		}
-
-		posted, err = ledgerTransactionFromDB(row, entries)
+		var err error
+		posted, err = postLedgerTransactionTx(ctx, s.q.WithTx(tx), params)
 		return err
 	})
 	if err != nil {
 		return LedgerTransaction{}, mapPostError(err)
 	}
 	return posted, nil
+}
+
+// postLedgerTransactionTx inserts a Ledger Transaction and its Entries on an
+// open transaction (caller owns begin/commit). params must already be validated.
+func postLedgerTransactionTx(ctx context.Context, q *db.Queries, params PostLedgerTransactionParams) (LedgerTransaction, error) {
+	row, err := q.CreateTransaction(ctx, db.CreateTransactionParams{
+		ID:          params.ID,
+		Description: params.Description,
+	})
+	if err != nil {
+		return LedgerTransaction{}, fmt.Errorf("wallet: create ledger transaction: %w", err)
+	}
+
+	entries := make([]Entry, 0, len(params.Entries))
+	for _, in := range params.Entries {
+		erow, err := q.CreateEntry(ctx, db.CreateEntryParams{
+			TransactionID: params.ID,
+			AccountID:     in.AccountID,
+			Direction:     db.EntryDirection(in.Direction),
+			Amount:        in.Amount,
+			Currency:      in.Currency,
+		})
+		if err != nil {
+			return LedgerTransaction{}, fmt.Errorf("wallet: create entry: %w", err)
+		}
+		entry, err := entryFromDB(erow)
+		if err != nil {
+			return LedgerTransaction{}, err
+		}
+		entries = append(entries, entry)
+	}
+	return ledgerTransactionFromDB(row, entries)
 }
 
 func validatePost(params PostLedgerTransactionParams) error {

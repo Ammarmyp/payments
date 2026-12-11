@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/Ammarmyp/payments/internal/platform/apperr"
+	"github.com/Ammarmyp/payments/internal/platform/httpx"
 	"github.com/Ammarmyp/payments/internal/platform/postgres"
 	"github.com/Ammarmyp/payments/internal/wallet/db"
 	"github.com/google/uuid"
@@ -22,9 +24,16 @@ type CreatePaymentParams struct {
 	Currency             string
 }
 
+// Test hooks (nil in production). Set via export_test.go helpers.
+var (
+	createPaymentAttemptHook func(attempt int) error
+	paymentRetryPolicyFn     = defaultPaymentRetryPolicy
+)
+
 // CreatePayment locks both Accounts in canonical order, checks the source
 // Account Balance, then posts debit source / credit destination in one tx
-// (ADR-0003). Persist nothing when funds are insufficient.
+// (ADR-0003). Persist nothing when funds are insufficient. Retryable SQLSTATE
+// aborts re-run the whole transaction under the same Ledger Transaction ID.
 func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, error) {
 	if err := validateCreatePayment(params); err != nil {
 		return LedgerTransaction{}, err
@@ -52,6 +61,43 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 		return LedgerTransaction{}, err
 	}
 
+	policy := paymentRetryPolicyFn()
+	policy.OnAttempt = paymentAttemptLogger(ctx, params.ID, policy.OnAttempt)
+
+	var posted LedgerTransaction
+	var attempt int
+	err := retryPayment(ctx, policy, func(ctx context.Context) error {
+		attempt++
+		if createPaymentAttemptHook != nil {
+			if hookErr := createPaymentAttemptHook(attempt); hookErr != nil {
+				return hookErr
+			}
+		}
+		var onceErr error
+		posted, onceErr = s.createPaymentOnce(ctx, params, postParams)
+		return onceErr
+	})
+	if err != nil {
+		if errors.Is(err, ErrInsufficientFunds) || errors.Is(err, ErrAccountNotFound) {
+			return LedgerTransaction{}, err
+		}
+		var valid *apperr.ValidationError
+		if errors.As(err, &valid) {
+			return LedgerTransaction{}, err
+		}
+		var app *apperr.Error
+		if errors.As(err, &app) && app != nil && app.Code == apperr.Unavailable {
+			return LedgerTransaction{}, err
+		}
+		if errors.Is(err, postgres.ErrOutcomeUnknown) {
+			return LedgerTransaction{}, err
+		}
+		return LedgerTransaction{}, mapPostError(err)
+	}
+	return posted, nil
+}
+
+func (s *Store) createPaymentOnce(ctx context.Context, params CreatePaymentParams, postParams PostLedgerTransactionParams) (LedgerTransaction, error) {
 	var posted LedgerTransaction
 	err := postgres.InTx(ctx, s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
@@ -99,17 +145,31 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 		posted, err = postLedgerTransactionTx(ctx, q, postParams)
 		return err
 	})
-	if err != nil {
-		if errors.Is(err, ErrInsufficientFunds) || errors.Is(err, ErrAccountNotFound) {
-			return LedgerTransaction{}, err
+	return posted, err
+}
+
+func paymentAttemptLogger(ctx context.Context, ledgerTxID uuid.UUID, next func(paymentAttemptEvent)) func(paymentAttemptEvent) {
+	return func(e paymentAttemptEvent) {
+		attrs := []any{
+			"attempt", e.Attempt,
+			"class", e.Class.String(),
+			"terminal", e.Terminal,
+			"ledger_transaction_id", ledgerTxID.String(),
 		}
-		var valid *apperr.ValidationError
-		if errors.As(err, &valid) {
-			return LedgerTransaction{}, err
+		if rid := httpx.RequestIDFrom(ctx); rid != "" {
+			attrs = append(attrs, "request_id", rid)
 		}
-		return LedgerTransaction{}, mapPostError(err)
+		if e.SQLSTATE != "" {
+			attrs = append(attrs, "sqlstate", e.SQLSTATE)
+		}
+		if e.Err != nil {
+			attrs = append(attrs, "err", e.Err)
+		}
+		slog.InfoContext(ctx, "wallet payment attempt", attrs...)
+		if next != nil {
+			next(e)
+		}
 	}
-	return posted, nil
 }
 
 func validateCreatePayment(params CreatePaymentParams) error {

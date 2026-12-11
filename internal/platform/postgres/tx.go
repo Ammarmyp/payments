@@ -27,7 +27,7 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(ctx context.Context, 
 			return
 		}
 		if commitErr := tx.Commit(ctx); commitErr != nil {
-			err = fmt.Errorf("postgres: commit: %w", commitErr)
+			err = &CommitError{Err: commitErr}
 		}
 	}()
 

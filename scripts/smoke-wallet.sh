@@ -19,6 +19,7 @@
 #   GET  /v1/wallets/{id}
 #   GET  /v1/wallets/{id}/balance
 #   POST /v1/wallets/{id}/deposits
+#   POST /v1/wallets/{id}/transfers
 #   GET  /v1/wallets/{id}/entries  (including next_cursor paging)
 
 set -euo pipefail
@@ -63,6 +64,27 @@ done
 
 echo "==> GET /v1/wallets/${WALLET_ID}/balance (after deposits)"
 curl -sS -f "${BASE_URL}/v1/wallets/${WALLET_ID}/balance"
+echo
+
+OWNER2_ID="$(python -c 'import uuid; print(uuid.uuid4())')"
+echo "==> POST /v1/wallets (destination owner=${OWNER2_ID})"
+DEST_BODY="$(curl -sS -f -X POST "${BASE_URL}/v1/wallets" \
+  -H 'Content-Type: application/json' \
+  -d "{\"owner_id\":\"${OWNER2_ID}\",\"currency\":\"${CURRENCY}\"}")"
+echo "${DEST_BODY}"
+DEST_ID="$(printf '%s' "${DEST_BODY}" | json_field id)"
+
+echo "==> POST /v1/wallets/${WALLET_ID}/transfers (amount=150 -> ${DEST_ID})"
+curl -sS -f -X POST "${BASE_URL}/v1/wallets/${WALLET_ID}/transfers" \
+  -H 'Content-Type: application/json' \
+  -d "{\"destination_wallet_id\":\"${DEST_ID}\",\"amount\":150,\"currency\":\"${CURRENCY}\"}"
+echo
+
+echo "==> GET /v1/wallets/${WALLET_ID}/balance (after transfer)"
+curl -sS -f "${BASE_URL}/v1/wallets/${WALLET_ID}/balance"
+echo
+echo "==> GET /v1/wallets/${DEST_ID}/balance (after transfer)"
+curl -sS -f "${BASE_URL}/v1/wallets/${DEST_ID}/balance"
 echo
 
 echo "==> GET /v1/wallets/${WALLET_ID}/entries?limit=2 (page 1)"

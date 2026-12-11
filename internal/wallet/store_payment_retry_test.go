@@ -26,7 +26,6 @@ func testPaymentRetryPolicy() wallet.PaymentRetryPolicy {
 	}
 }
 
-// F8: one retryable abort then success — one Ledger Transaction, one ID, attempt 2 in the log.
 func TestStoreCreatePaymentRetriesRetryableAbortThenSucceeds(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
@@ -96,7 +95,6 @@ func TestStoreCreatePaymentRetriesRetryableAbortThenSucceeds(t *testing.T) {
 	}
 }
 
-// F9: retryable abort on every attempt — fixed attempts, unavailable, cause preserved.
 func TestStoreCreatePaymentRetryExhaustion(t *testing.T) {
 	store := testStore(t)
 	source, settlement := seedPostingAccounts(t, store)
@@ -144,7 +142,6 @@ func TestStoreCreatePaymentRetryExhaustion(t *testing.T) {
 	}
 }
 
-// F10: non-retryable database error — exactly one attempt.
 func TestStoreCreatePaymentNonRetryableSingleAttempt(t *testing.T) {
 	store := testStore(t)
 	source, settlement := seedPostingAccounts(t, store)

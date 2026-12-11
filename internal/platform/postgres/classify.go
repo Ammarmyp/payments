@@ -7,6 +7,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// ErrOutcomeUnknown means COMMIT was sent and the failure does not prove abort.
+var ErrOutcomeUnknown = errors.New("postgres: transaction outcome unknown")
+
 // Class is how an attempt failure should be handled by retry policy.
 type Class int
 

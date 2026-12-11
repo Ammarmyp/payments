@@ -19,7 +19,9 @@ const (
 	Conflict           Code = "conflict"
 	// Unavailable means the attempt did not commit; safe to retry later.
 	Unavailable Code = "unavailable"
-	Internal    Code = "internal"
+	// OutcomeUnknown means commit outcome is ambiguous; do not re-execute under a new ID.
+	OutcomeUnknown Code = "outcome_unknown"
+	Internal       Code = "internal"
 )
 
 // Sentinels for errors.Is. Use New/Wrap when the client needs a specific message.

@@ -192,9 +192,6 @@ func TestStoreCreatePaymentSystemAccountIsNotFound(t *testing.T) {
 	}
 }
 
-// TestStoreCreatePaymentConcurrentNoOverdraft is F1 after the protocol: balance
-// 100, two Payments of 80 — exactly one succeeds, balance 20, loser is
-// insufficient_funds with no ledger rows for its ID.
 func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	pool := testPool(t)
 	store := wallet.NewStore(pool)
@@ -237,9 +234,9 @@ func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	successes := 0
 	var failID uuid.UUID
 	for _, attempt := range []struct {
-		id      uuid.UUID
-		err     error
-		posted  wallet.LedgerTransaction
+		id     uuid.UUID
+		err    error
+		posted wallet.LedgerTransaction
 	}{
 		{id1, err1, posted1},
 		{id2, err2, posted2},
@@ -285,9 +282,6 @@ func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	}
 }
 
-// TestStoreCreatePaymentOppositeDirectionsNoDeadlock is F5: many Payments A→B
-// and B→A released from one barrier. Canonical LockAccounts order yields zero
-// 40P01; total balance across A and B is conserved (Episode 6 Stage 4).
 func TestStoreCreatePaymentOppositeDirectionsNoDeadlock(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()

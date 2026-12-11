@@ -10,14 +10,16 @@ import (
 	"github.com/Ammarmyp/payments/internal/platform/postgres"
 )
 
-// Payment retry budget (ADR-0003).
 const (
 	paymentMaxAttempts = 5
 	paymentBaseDelay   = 20 * time.Millisecond
 	paymentCapDelay    = 500 * time.Millisecond
+	paymentDeadline    = 5 * time.Second
+	paymentLockTimeout = 1 * time.Second
 )
 
-// paymentAttemptEvent is emitted after each Payment attempt for structured logging.
+var paymentLockTimeoutOverride time.Duration // test override; 0 uses paymentLockTimeout
+
 type paymentAttemptEvent struct {
 	Attempt  int
 	SQLSTATE string
@@ -26,7 +28,6 @@ type paymentAttemptEvent struct {
 	Terminal bool
 }
 
-// paymentRetryPolicy controls bounded, jittered, cancelable Payment retries.
 type paymentRetryPolicy struct {
 	MaxAttempts int
 	Base        time.Duration
@@ -46,8 +47,6 @@ func defaultPaymentRetryPolicy() paymentRetryPolicy {
 	}
 }
 
-// retryPayment composes postgres.Classify + FullJitterDelay around the whole
-// Payment attempt (ADR-0003). Only ClassRetryable is retried.
 func retryPayment(ctx context.Context, policy paymentRetryPolicy, fn func(context.Context) error) error {
 	maxAttempts := policy.MaxAttempts
 	if maxAttempts <= 0 {
@@ -109,6 +108,13 @@ func retryPayment(ctx context.Context, policy paymentRetryPolicy, fn func(contex
 			return fmt.Errorf("%w: %w", postgres.ErrOutcomeUnknown, err)
 		case postgres.ClassUnavailable:
 			return apperr.Wrap(apperr.Unavailable, "operation did not commit", err)
+		case postgres.ClassAborted:
+			switch postgres.SQLSTATE(err) {
+			case "55P03", "57014":
+				return apperr.Wrap(apperr.Unavailable, "lock wait timed out", err)
+			default:
+				return err
+			}
 		default:
 			return err
 		}

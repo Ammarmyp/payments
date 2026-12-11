@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/Ammarmyp/payments/internal/platform/apperr"
 	"github.com/Ammarmyp/payments/internal/platform/httpx"
@@ -14,8 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CreatePaymentParams moves Amount from one owned Account to another as one
-// Ledger Transaction (glossary: Payment). ID must be application-generated.
+// CreatePaymentParams is one Payment; ID must be application-generated.
 type CreatePaymentParams struct {
 	ID                   uuid.UUID
 	SourceAccountID      uuid.UUID
@@ -24,16 +24,12 @@ type CreatePaymentParams struct {
 	Currency             string
 }
 
-// Test hooks (nil in production). Set via export_test.go helpers.
 var (
 	createPaymentAttemptHook func(attempt int) error
 	paymentRetryPolicyFn     = defaultPaymentRetryPolicy
 )
 
-// CreatePayment locks both Accounts in canonical order, checks the source
-// Account Balance, then posts debit source / credit destination in one tx
-// (ADR-0003). Persist nothing when funds are insufficient. Retryable SQLSTATE
-// aborts re-run the whole transaction under the same Ledger Transaction ID.
+// CreatePayment locks, checks balance, and posts in one transaction (ADR-0003).
 func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, error) {
 	if err := validateCreatePayment(params); err != nil {
 		return LedgerTransaction{}, err
@@ -61,6 +57,9 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 		return LedgerTransaction{}, err
 	}
 
+	ctx, cancel := withPaymentDeadline(ctx)
+	defer cancel()
+
 	policy := paymentRetryPolicyFn()
 	policy.OnAttempt = paymentAttemptLogger(ctx, params.ID, policy.OnAttempt)
 
@@ -86,11 +85,12 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 			return LedgerTransaction{}, err
 		}
 		var app *apperr.Error
-		if errors.As(err, &app) && app != nil && app.Code == apperr.Unavailable {
+		if errors.As(err, &app) && app != nil &&
+			(app.Code == apperr.Unavailable || app.Code == apperr.OutcomeUnknown) {
 			return LedgerTransaction{}, err
 		}
 		if errors.Is(err, postgres.ErrOutcomeUnknown) {
-			return LedgerTransaction{}, err
+			return LedgerTransaction{}, apperr.Wrap(apperr.OutcomeUnknown, "transaction outcome unknown", err)
 		}
 		return LedgerTransaction{}, mapPostError(err)
 	}
@@ -100,6 +100,10 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 func (s *Store) createPaymentOnce(ctx context.Context, params CreatePaymentParams, postParams PostLedgerTransactionParams) (LedgerTransaction, error) {
 	var posted LedgerTransaction
 	err := postgres.InTx(ctx, s.pool, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = '%s'", lockTimeoutSetting())); err != nil {
+			return fmt.Errorf("wallet: set lock_timeout: %w", err)
+		}
+
 		q := s.q.WithTx(tx)
 
 		rows, err := q.LockAccounts(ctx, db.LockAccountsParams{
@@ -170,6 +174,23 @@ func paymentAttemptLogger(ctx context.Context, ledgerTxID uuid.UUID, next func(p
 			next(e)
 		}
 	}
+}
+
+func lockTimeoutSetting() string {
+	d := paymentLockTimeout
+	if paymentLockTimeoutOverride > 0 {
+		d = paymentLockTimeoutOverride
+	}
+	return d.String()
+}
+
+func withPaymentDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		if time.Until(deadline) <= paymentDeadline {
+			return context.WithCancel(ctx)
+		}
+	}
+	return context.WithTimeout(ctx, paymentDeadline)
 }
 
 func validateCreatePayment(params CreatePaymentParams) error {

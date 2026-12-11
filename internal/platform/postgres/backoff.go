@@ -1,6 +1,24 @@
 package postgres
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+// Sleep waits for d or until ctx is done.
+func Sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // FullJitterDelay returns sleep duration random(0, min(cap, base×2^attempt)).
 // randFloat must return a value in [0,1]; values outside are clamped.

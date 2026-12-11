@@ -65,9 +65,11 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 		d.Fields = valErr.Fields
 		d.Message = valErr.Error()
 	}
-	if status == http.StatusInternalServerError {
+	if status == http.StatusInternalServerError && code != string(apperr.OutcomeUnknown) {
 		slog.ErrorContext(r.Context(), "request failed", "err", err, "code", code)
 		d.Message = "internal server error"
+	} else if code == string(apperr.OutcomeUnknown) {
+		slog.ErrorContext(r.Context(), "request failed", "err", err, "code", code)
 	}
 	writeError(w, r, status, d)
 }
@@ -110,6 +112,8 @@ func statusFor(code apperr.Code) int {
 		return http.StatusConflict
 	case apperr.Unavailable:
 		return http.StatusServiceUnavailable
+	case apperr.OutcomeUnknown:
+		return http.StatusInternalServerError
 	case apperr.Internal:
 		return http.StatusInternalServerError
 	default:

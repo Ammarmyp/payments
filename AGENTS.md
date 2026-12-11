@@ -15,3 +15,7 @@ Defaults: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `w
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+### Episode plans
+
+Working plans and stage checklists: `docs/episode-NN-*.md` (implementation steps in §4.7). Retros: `docs/episode-NN-retro.md`. Risk register / roadmap: `docs/phase-1-plan.md` §C and §E.

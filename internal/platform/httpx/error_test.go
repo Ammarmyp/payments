@@ -60,6 +60,13 @@ func TestErrorMapsApplicationCodes(t *testing.T) {
 			msg:    "try again later",
 		},
 		{
+			name:   "outcome_unknown",
+			err:    apperr.New(apperr.OutcomeUnknown, "transaction outcome unknown"),
+			status: http.StatusInternalServerError,
+			code:   "outcome_unknown",
+			msg:    "transaction outcome unknown",
+		},
+		{
 			name:   "rule",
 			err:    apperr.NewRule("insufficient_funds", "insufficient funds"),
 			status: http.StatusUnprocessableEntity,

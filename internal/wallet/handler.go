@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Ammarmyp/payments/internal/platform/apperr"
 	"github.com/Ammarmyp/payments/internal/platform/httpx"
 	"github.com/google/uuid"
 )
@@ -24,6 +25,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.get))
 	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.balance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
+	mux.Handle("POST /v1/wallets/{id}/transfers", httpx.HandlerFunc(h.transfer))
 	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.entries))
 }
 
@@ -50,6 +52,18 @@ type depositRequest struct {
 }
 
 type depositResponse struct {
+	ID       string `json:"id"`
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type transferRequest struct {
+	DestinationWalletID string `json:"destination_wallet_id"`
+	Amount              int64  `json:"amount"`
+	Currency            string `json:"currency"`
+}
+
+type transferResponse struct {
 	ID       string `json:"id"`
 	Amount   int64  `json:"amount"`
 	Currency string `json:"currency"`
@@ -122,6 +136,33 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	httpx.WriteJSON(w, r, http.StatusCreated, depositResponse{
+		ID:       result.ID.String(),
+		Amount:   result.Money.Amount,
+		Currency: result.Money.Currency,
+	})
+	return nil
+}
+
+func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
+	sourceID, err := parseWalletID(r)
+	if err != nil {
+		return err
+	}
+	var req transferRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	destID, err := uuid.Parse(req.DestinationWalletID)
+	if err != nil {
+		var v apperr.ValidationError
+		v.Add("destination_wallet_id", "must be a UUID")
+		return v.Err()
+	}
+	result, err := h.svc.Payment(r.Context(), sourceID, destID, req.Amount, req.Currency)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusCreated, transferResponse{
 		ID:       result.ID.String(),
 		Amount:   result.Money.Amount,
 		Currency: result.Money.Currency,

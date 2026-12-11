@@ -32,14 +32,20 @@ type Money struct {
 	Currency string
 }
 
+// PaymentCreator is the deep Payment operation (ADR-0003).
+type PaymentCreator interface {
+	CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, error)
+}
+
 // Service applies Wallet product rules on top of Store.
 type Service struct {
-	store *Store
+	store    *Store
+	payments PaymentCreator
 }
 
 // NewService returns a Service backed by store.
 func NewService(store *Store) *Service {
-	return &Service{store: store}
+	return &Service{store: store, payments: store}
 }
 
 // CreateWallet opens an owned Account for ownerID in currency.
@@ -109,6 +115,70 @@ func (s *Service) Balance(ctx context.Context, id uuid.UUID) (Money, error) {
 type DepositResult struct {
 	ID    uuid.UUID
 	Money Money
+}
+
+// PaymentResult is a posted Payment: Ledger Transaction id and moved Money.
+type PaymentResult struct {
+	ID    uuid.UUID
+	Money Money
+}
+
+// Payment moves Amount from sourceAccountID to destinationAccountID.
+func (s *Service) Payment(ctx context.Context, sourceAccountID, destinationAccountID uuid.UUID, amount int64, currency string) (PaymentResult, error) {
+	ctx, cancel := withPaymentDeadline(ctx)
+	defer cancel()
+
+	if _, err := s.ownedAccount(ctx, sourceAccountID); err != nil {
+		return PaymentResult{}, err
+	}
+
+	txID := uuid.New()
+	posted, err := s.payments.CreatePayment(ctx, CreatePaymentParams{
+		ID:                   txID,
+		SourceAccountID:      sourceAccountID,
+		DestinationAccountID: destinationAccountID,
+		Amount:               amount,
+		Currency:             currency,
+	})
+	if err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			return PaymentResult{}, ErrWalletNotFound
+		}
+		if errors.Is(err, ErrInsufficientFunds) {
+			return PaymentResult{}, err
+		}
+		var valid *apperr.ValidationError
+		if errors.As(err, &valid) {
+			return PaymentResult{}, mapPaymentValidationFields(valid)
+		}
+		var app *apperr.Error
+		if errors.As(err, &app) && app != nil {
+			return PaymentResult{}, err
+		}
+		return PaymentResult{}, fmt.Errorf("wallet: payment: %w", err)
+	}
+	return PaymentResult{
+		ID:    posted.ID,
+		Money: Money{Amount: amount, Currency: currency},
+	}, nil
+}
+
+func mapPaymentValidationFields(v *apperr.ValidationError) error {
+	if v == nil || len(v.Fields) == 0 {
+		return v
+	}
+	var out apperr.ValidationError
+	for field, problem := range v.Fields {
+		switch field {
+		case "destination_account_id":
+			out.Add("destination_wallet_id", problem)
+		case "source_account_id":
+			out.Add("id", problem)
+		default:
+			out.Add(field, problem)
+		}
+	}
+	return out.Err()
 }
 
 // Deposit adds external funds to an owned Account via Settlement.

@@ -16,9 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestStoreLockAccountBlocksSecondSession proves LockAccount takes a real
-// row lock: while session A holds FOR NO KEY UPDATE, session B with a short
-// lock_timeout fails with 55P03; after A releases, B can lock.
 func TestStoreLockAccountBlocksSecondSession(t *testing.T) {
 	pool := testPool(t)
 	store := wallet.NewStore(pool)
@@ -124,8 +121,6 @@ func TestStoreLockAccountMissingIsNotFound(t *testing.T) {
 	}
 }
 
-// TestStoreLockAccountsInOrderNoDeadlock runs a short burst of opposite
-// argument orders (A,B) and (B,A). Canonical UUID order should yield zero 40P01.
 func TestStoreLockAccountsInOrderNoDeadlock(t *testing.T) {
 	pool := testPool(t)
 	store := wallet.NewStore(pool)
@@ -192,10 +187,6 @@ func TestStoreLockAccountsInOrderNoDeadlock(t *testing.T) {
 	}
 }
 
-// TestStoreLockAccountRequestOrderDeadlock is F4: two sessions lock Accounts in
-// opposite request order (A then B vs B then A). One second lock returns
-// SQLSTATE 40P01; the other proceeds. A third connection logs pg_locks while
-// both wait (Episode 6 Stage 3 exit evidence).
 func TestStoreLockAccountRequestOrderDeadlock(t *testing.T) {
 	pool := testPool(t)
 	store := wallet.NewStore(pool)

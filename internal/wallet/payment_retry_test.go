@@ -196,6 +196,34 @@ func TestRetryPaymentOutcomeUnknownNotRetried(t *testing.T) {
 	}
 }
 
+func TestRetryPaymentLockTimeoutMapsUnavailable(t *testing.T) {
+	lockTimeout := &pgconn.PgError{Code: "55P03", Message: "canceling statement due to lock timeout"}
+	var attempts int
+	err := retryPayment(context.Background(), paymentRetryPolicy{
+		MaxAttempts: 5,
+		Base:        20 * time.Millisecond,
+		Cap:         500 * time.Millisecond,
+		RandFloat:   func() float64 { return 1 },
+		Sleep: func(context.Context, time.Duration) error {
+			t.Fatal("must not retry lock_timeout")
+			return nil
+		},
+	}, func(context.Context) error {
+		attempts++
+		return lockTimeout
+	})
+	if attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", attempts)
+	}
+	var app *apperr.Error
+	if !errors.As(err, &app) || app.Code != apperr.Unavailable {
+		t.Fatalf("got %v, want Unavailable", err)
+	}
+	if !errors.As(err, &lockTimeout) {
+		t.Fatalf("cause not reachable: %v", err)
+	}
+}
+
 func TestRetryPaymentPassThroughRuleError(t *testing.T) {
 	rule := apperr.NewRule("insufficient_funds", "insufficient funds")
 	var attempts int

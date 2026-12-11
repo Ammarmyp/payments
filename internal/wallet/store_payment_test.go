@@ -9,6 +9,7 @@ import (
 	"github.com/Ammarmyp/payments/internal/platform/apperr"
 	"github.com/Ammarmyp/payments/internal/wallet"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func seedOwnedWallet(t *testing.T, store *wallet.Store, currency string) wallet.Account {
@@ -282,4 +283,102 @@ func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	if dstBal.Balance != 80 {
 		t.Fatalf("dest balance = %d, want 80", dstBal.Balance)
 	}
+}
+
+// TestStoreCreatePaymentOppositeDirectionsNoDeadlock is F5: many Payments A→B
+// and B→A released from one barrier. Canonical LockAccounts order yields zero
+// 40P01; total balance across A and B is conserved (Episode 6 Stage 4).
+func TestStoreCreatePaymentOppositeDirectionsNoDeadlock(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+
+	accountA, settlement := seedPostingAccounts(t, store)
+	accountB := seedOwnedWallet(t, store, "USD")
+	const startEach int64 = 500
+	depositTo(t, store, accountA, settlement, startEach)
+	depositTo(t, store, accountB, settlement, startEach)
+
+	beforeA, err := store.GetAccountBalance(ctx, accountA.ID)
+	if err != nil {
+		t.Fatalf("balance A before: %v", err)
+	}
+	beforeB, err := store.GetAccountBalance(ctx, accountB.ID)
+	if err != nil {
+		t.Fatalf("balance B before: %v", err)
+	}
+	totalBefore := beforeA.Balance + beforeB.Balance
+
+	const workers = 32
+	const amount int64 = 1
+
+	var ready sync.WaitGroup
+	ready.Add(workers)
+	var begin sync.WaitGroup
+	begin.Add(1)
+
+	errs := make([]error, workers)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(i int) {
+			defer wg.Done()
+			source, dest := accountA.ID, accountB.ID
+			if i%2 == 1 {
+				source, dest = accountB.ID, accountA.ID
+			}
+			ready.Done()
+			begin.Wait()
+			_, payErr := store.CreatePayment(ctx, wallet.CreatePaymentParams{
+				ID:                   uuid.New(),
+				SourceAccountID:      source,
+				DestinationAccountID: dest,
+				Amount:               amount,
+				Currency:             "USD",
+			})
+			errs[i] = payErr
+		}(i)
+	}
+	ready.Wait()
+	begin.Done()
+	wg.Wait()
+
+	successes, insufficient := 0, 0
+	for i, err := range errs {
+		if err == nil {
+			successes++
+			continue
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+			t.Fatalf("worker %d: deadlock 40P01 under canonical Payment locks: %v", i, err)
+		}
+		if errors.Is(err, wallet.ErrInsufficientFunds) {
+			insufficient++
+			continue
+		}
+		t.Fatalf("worker %d: unexpected error %v", i, err)
+	}
+	if successes+insufficient != workers {
+		t.Fatalf("successes=%d insufficient=%d, want sum %d", successes, insufficient, workers)
+	}
+
+	afterA, err := store.GetAccountBalance(ctx, accountA.ID)
+	if err != nil {
+		t.Fatalf("balance A after: %v", err)
+	}
+	afterB, err := store.GetAccountBalance(ctx, accountB.ID)
+	if err != nil {
+		t.Fatalf("balance B after: %v", err)
+	}
+	if afterA.Balance < 0 || afterB.Balance < 0 {
+		t.Fatalf("negative balance A=%d B=%d", afterA.Balance, afterB.Balance)
+	}
+	totalAfter := afterA.Balance + afterB.Balance
+	if totalAfter != totalBefore {
+		t.Fatalf("conserved total: before=%d after=%d (A %d→%d, B %d→%d)",
+			totalBefore, totalAfter, beforeA.Balance, afterA.Balance, beforeB.Balance, afterB.Balance)
+	}
+	t.Logf("F5: workers=%d successes=%d insufficient=%d total=%d (A=%d B=%d)",
+		workers, successes, insufficient, totalAfter, afterA.Balance, afterB.Balance)
 }

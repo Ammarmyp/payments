@@ -48,3 +48,11 @@ _Avoid_: Decimal money, float
 **Account Balance**:
 The Amount implied by an Account's Entries relative to its Normal Balance. Derived, never stored as a writable field on the Account.
 _Avoid_: Cached balance, wallet balance
+
+**Idempotency Key**:
+A client-supplied token that makes a money-moving request safely retryable: within one Scope, the same key and parameters produce at most one Ledger Transaction.
+_Avoid_: Request ID (that identifies a single attempt), Ledger Transaction ID (a ledger identifier, not a client retry token)
+
+**Idempotency Scope**:
+The boundary that separates Idempotency Keys so two callers or operations do not collide. Today: the operation name plus the Account acted on; later widened with the authenticated caller.
+_Avoid_: Tenant (unless multi-tenant product meaning is intended), namespace (implementation detail)

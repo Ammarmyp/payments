@@ -1,8 +1,7 @@
 # Episode 7 Plan: Idempotency Keys
 
-Status: planning only. Nothing in this document is implemented yet. Episode 7
-starts after Episode 6 (`docs/episode-06-moving-money-safely.md`) is reviewed
-and its retro is written.
+Status: implemented. See ADR-0004, `docs/episode-07-retro.md`, and the
+idempotency migration/code under `db/wallet` and `internal/wallet`.
 
 Course scope for this episode: claiming keys in PostgreSQL, Redis as a fast
 path, tests. This plan follows the Episode Brief format and operating rules in

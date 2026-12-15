@@ -16,12 +16,16 @@ import (
 )
 
 // CreatePaymentParams is one Payment; ID must be application-generated.
+// When IdempotencyKey is set, the claim runs inside the payment transaction.
 type CreatePaymentParams struct {
-	ID                   uuid.UUID
-	SourceAccountID      uuid.UUID
-	DestinationAccountID uuid.UUID
-	Amount               int64
-	Currency             string
+	ID                     uuid.UUID
+	SourceAccountID        uuid.UUID
+	DestinationAccountID   uuid.UUID
+	Amount                 int64
+	Currency               string
+	IdempotencyScope       string
+	IdempotencyKey         string
+	IdempotencyFingerprint string
 }
 
 var (
@@ -29,10 +33,11 @@ var (
 	paymentRetryPolicyFn     = defaultPaymentRetryPolicy
 )
 
-// CreatePayment locks, checks balance, and posts in one transaction (ADR-0003).
-func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, error) {
+// CreatePayment locks, checks balance, and posts in one transaction.
+// The bool is true when the result is an idempotent replay.
+func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, bool, error) {
 	if err := validateCreatePayment(params); err != nil {
-		return LedgerTransaction{}, err
+		return LedgerTransaction{}, false, err
 	}
 
 	postParams := PostLedgerTransactionParams{
@@ -54,7 +59,7 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 		},
 	}
 	if err := validatePost(postParams); err != nil {
-		return LedgerTransaction{}, err
+		return LedgerTransaction{}, false, err
 	}
 
 	ctx, cancel := withPaymentDeadline(ctx)
@@ -64,6 +69,7 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 	policy.OnAttempt = paymentAttemptLogger(ctx, params.ID, policy.OnAttempt)
 
 	var posted LedgerTransaction
+	var replayed bool
 	var attempt int
 	err := retryPayment(ctx, policy, func(ctx context.Context) error {
 		attempt++
@@ -73,38 +79,67 @@ func (s *Store) CreatePayment(ctx context.Context, params CreatePaymentParams) (
 			}
 		}
 		var onceErr error
-		posted, onceErr = s.createPaymentOnce(ctx, params, postParams)
+		posted, replayed, onceErr = s.createPaymentOnce(ctx, params, postParams)
 		return onceErr
 	})
 	if err != nil {
+		if errors.Is(err, ErrIdempotencyKeyReused) {
+			return LedgerTransaction{}, false, err
+		}
 		if errors.Is(err, ErrInsufficientFunds) || errors.Is(err, ErrAccountNotFound) {
-			return LedgerTransaction{}, err
+			return LedgerTransaction{}, false, err
 		}
 		var valid *apperr.ValidationError
 		if errors.As(err, &valid) {
-			return LedgerTransaction{}, err
+			return LedgerTransaction{}, false, err
 		}
 		var app *apperr.Error
 		if errors.As(err, &app) && app != nil &&
 			(app.Code == apperr.Unavailable || app.Code == apperr.OutcomeUnknown) {
-			return LedgerTransaction{}, err
+			return LedgerTransaction{}, false, err
 		}
 		if errors.Is(err, postgres.ErrOutcomeUnknown) {
-			return LedgerTransaction{}, apperr.Wrap(apperr.OutcomeUnknown, "transaction outcome unknown", err)
+			return LedgerTransaction{}, false, apperr.Wrap(apperr.OutcomeUnknown, "transaction outcome unknown", err)
 		}
-		return LedgerTransaction{}, mapPostError(err)
+		return LedgerTransaction{}, false, mapPostError(err)
 	}
-	return posted, nil
+	return posted, replayed, nil
 }
 
-func (s *Store) createPaymentOnce(ctx context.Context, params CreatePaymentParams, postParams PostLedgerTransactionParams) (LedgerTransaction, error) {
+func (s *Store) createPaymentOnce(ctx context.Context, params CreatePaymentParams, postParams PostLedgerTransactionParams) (LedgerTransaction, bool, error) {
 	var posted LedgerTransaction
+	var replayed bool
+	var replayedFunds bool
+	var recordedFunds bool
 	err := postgres.InTx(ctx, s.pool, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = '%s'", lockTimeoutSetting())); err != nil {
 			return fmt.Errorf("wallet: set lock_timeout: %w", err)
 		}
 
 		q := s.q.WithTx(tx)
+
+		if params.IdempotencyKey != "" {
+			claim, err := claimIdempotency(ctx, q, params.IdempotencyScope, params.IdempotencyKey, operationPayment, params.IdempotencyFingerprint)
+			if err != nil {
+				return err
+			}
+			if !claim.Won {
+				replayed = true
+				switch claim.Rec.Outcome {
+				case outcomeSuccess:
+					if claim.Rec.LedgerTransactionID == nil {
+						return fmt.Errorf("wallet: success idempotency record missing ledger transaction")
+					}
+					posted = LedgerTransaction{ID: *claim.Rec.LedgerTransactionID}
+					return nil
+				case outcomeInsufficientFunds:
+					replayedFunds = true
+					return nil
+				default:
+					return fmt.Errorf("wallet: unexpected payment idempotency outcome %q", claim.Rec.Outcome)
+				}
+			}
+		}
 
 		rows, err := q.LockAccounts(ctx, db.LockAccountsParams{
 			ID:   params.SourceAccountID,
@@ -143,13 +178,37 @@ func (s *Store) createPaymentOnce(ctx context.Context, params CreatePaymentParam
 			return fmt.Errorf("wallet: get source balance: %w", err)
 		}
 		if bal.Balance < params.Amount {
+			if params.IdempotencyKey != "" {
+				if _, err := completeIdempotency(ctx, q, params.IdempotencyScope, params.IdempotencyKey, outcomeInsufficientFunds, nil); err != nil {
+					return err
+				}
+				recordedFunds = true
+				return nil
+			}
 			return ErrInsufficientFunds
 		}
 
 		posted, err = postLedgerTransactionTx(ctx, q, postParams)
-		return err
+		if err != nil {
+			return err
+		}
+		if params.IdempotencyKey != "" {
+			txID := posted.ID
+			_, err = completeIdempotency(ctx, q, params.IdempotencyScope, params.IdempotencyKey, outcomeSuccess, &txID)
+			return err
+		}
+		return nil
 	})
-	return posted, err
+	if err != nil {
+		return LedgerTransaction{}, false, err
+	}
+	if replayedFunds {
+		return LedgerTransaction{}, true, asReplayed(ErrInsufficientFunds)
+	}
+	if recordedFunds {
+		return LedgerTransaction{}, false, ErrInsufficientFunds
+	}
+	return posted, replayed, nil
 }
 
 func paymentAttemptLogger(ctx context.Context, ledgerTxID uuid.UUID, next func(paymentAttemptEvent)) func(paymentAttemptEvent) {

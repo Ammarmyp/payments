@@ -91,7 +91,7 @@ func TestBreakItOverspend(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			startGate.Wait()
-			_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      source.ID,
 				DestinationAccountID: dest.ID,
@@ -146,7 +146,7 @@ func TestBreakItOppositeStorm(t *testing.T) {
 			if i%2 == 1 {
 				src, dst = b.ID, a.ID
 			}
-			_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      src,
 				DestinationAccountID: dst,
@@ -194,7 +194,7 @@ func TestBreakItRing(t *testing.T) {
 			startGate.Wait()
 			src := accounts[i%3]
 			dst := accounts[(i+1)%3]
-			_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      src,
 				DestinationAccountID: dst,
@@ -243,7 +243,7 @@ func TestBreakItHotAccount(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			startGate.Wait()
-			_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      source.ID,
 				DestinationAccountID: dests[i].ID,
@@ -290,7 +290,7 @@ func TestBreakItDepositsVsPayments(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			startGate.Wait()
-			_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      owned.ID,
 				DestinationAccountID: dest.ID,

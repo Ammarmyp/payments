@@ -55,7 +55,7 @@ func TestStoreCreatePaymentRetriesRetryableAbortThenSucceeds(t *testing.T) {
 
 	txID := uuid.New()
 	reqCtx := httpx.WithRequestID(ctx, "f8-req")
-	posted, err := store.CreatePayment(reqCtx, wallet.CreatePaymentParams{
+	posted, _, err := store.CreatePayment(reqCtx, wallet.CreatePaymentParams{
 		ID:                   txID,
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -115,7 +115,7 @@ func TestStoreCreatePaymentRetryExhaustion(t *testing.T) {
 	defer restoreHook()
 
 	txID := uuid.New()
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   txID,
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -161,7 +161,7 @@ func TestStoreCreatePaymentNonRetryableSingleAttempt(t *testing.T) {
 	})
 	defer restoreHook()
 
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   uuid.New(),
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,

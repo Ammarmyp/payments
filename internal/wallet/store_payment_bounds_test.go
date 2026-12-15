@@ -44,7 +44,7 @@ func TestStoreCreatePaymentCancelWhileWaitingForLock(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		_, payErr := store.CreatePayment(payCtx, wallet.CreatePaymentParams{
+		_, _, payErr := store.CreatePayment(payCtx, wallet.CreatePaymentParams{
 			ID:                   txID,
 			SourceAccountID:      source.ID,
 			DestinationAccountID: dest.ID,
@@ -116,7 +116,7 @@ func TestStoreCreatePaymentOutcomeUnknown(t *testing.T) {
 	defer restore()
 
 	txID := uuid.New()
-	_, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
 		ID:                   txID,
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -192,7 +192,7 @@ func TestStoreCreatePaymentHotAccountLockPileUp(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+			_, _, errs[i] = store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      source.ID,
 				DestinationAccountID: dest.ID,

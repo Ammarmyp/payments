@@ -52,7 +52,7 @@ func TestStoreCreatePaymentMovesFunds(t *testing.T) {
 	depositTo(t, store, source, settlement, 100)
 
 	txID := uuid.New()
-	posted, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
+	posted, _, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
 		ID:                   txID,
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -88,7 +88,7 @@ func TestStoreCreatePaymentInsufficientFundsPersistsNothing(t *testing.T) {
 	depositTo(t, store, source, settlement, 50)
 
 	txID := uuid.New()
-	_, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(ctx, wallet.CreatePaymentParams{
 		ID:                   txID,
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -121,7 +121,7 @@ func TestStoreCreatePaymentRejectsSameAccount(t *testing.T) {
 	store := testStore(t)
 	source, _ := seedPostingAccounts(t, store)
 
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   uuid.New(),
 		SourceAccountID:      source.ID,
 		DestinationAccountID: source.ID,
@@ -142,7 +142,7 @@ func TestStoreCreatePaymentRejectsAmountAboveMax(t *testing.T) {
 	source, _ := seedPostingAccounts(t, store)
 	dest := seedOwnedWallet(t, store, "USD")
 
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   uuid.New(),
 		SourceAccountID:      source.ID,
 		DestinationAccountID: dest.ID,
@@ -163,7 +163,7 @@ func TestStoreCreatePaymentMissingAccountIsNotFound(t *testing.T) {
 	source, settlement := seedPostingAccounts(t, store)
 	depositTo(t, store, source, settlement, 100)
 
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   uuid.New(),
 		SourceAccountID:      source.ID,
 		DestinationAccountID: uuid.New(),
@@ -180,7 +180,7 @@ func TestStoreCreatePaymentSystemAccountIsNotFound(t *testing.T) {
 	source, settlement := seedPostingAccounts(t, store)
 	depositTo(t, store, source, settlement, 100)
 
-	_, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
+	_, _, err := store.CreatePayment(context.Background(), wallet.CreatePaymentParams{
 		ID:                   uuid.New(),
 		SourceAccountID:      source.ID,
 		DestinationAccountID: settlement.ID,
@@ -211,7 +211,7 @@ func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		posted1, err1 = store.CreatePayment(ctx, wallet.CreatePaymentParams{
+		posted1, _, err1 = store.CreatePayment(ctx, wallet.CreatePaymentParams{
 			ID:                   id1,
 			SourceAccountID:      source.ID,
 			DestinationAccountID: dest.ID,
@@ -221,7 +221,7 @@ func TestStoreCreatePaymentConcurrentNoOverdraft(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		posted2, err2 = store.CreatePayment(ctx, wallet.CreatePaymentParams{
+		posted2, _, err2 = store.CreatePayment(ctx, wallet.CreatePaymentParams{
 			ID:                   id2,
 			SourceAccountID:      source.ID,
 			DestinationAccountID: dest.ID,
@@ -323,7 +323,7 @@ func TestStoreCreatePaymentOppositeDirectionsNoDeadlock(t *testing.T) {
 			}
 			ready.Done()
 			begin.Wait()
-			_, payErr := store.CreatePayment(ctx, wallet.CreatePaymentParams{
+			_, _, payErr := store.CreatePayment(ctx, wallet.CreatePaymentParams{
 				ID:                   uuid.New(),
 				SourceAccountID:      source,
 				DestinationAccountID: dest,

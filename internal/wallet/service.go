@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/Ammarmyp/payments/internal/platform/apperr"
+	"github.com/Ammarmyp/payments/internal/platform/httpx"
 	"github.com/google/uuid"
 )
 
@@ -34,18 +36,24 @@ type Money struct {
 
 // PaymentCreator is the deep Payment operation (ADR-0003).
 type PaymentCreator interface {
-	CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, error)
+	CreatePayment(ctx context.Context, params CreatePaymentParams) (LedgerTransaction, bool, error)
 }
 
 // Service applies Wallet product rules on top of Store.
 type Service struct {
 	store    *Store
 	payments PaymentCreator
+	cache    IdempotencyCache
 }
 
 // NewService returns a Service backed by store.
 func NewService(store *Store) *Service {
 	return &Service{store: store, payments: store}
+}
+
+// SetIdempotencyCache sets the optional fast path. Nil disables it.
+func (s *Service) SetIdempotencyCache(cache IdempotencyCache) {
+	s.cache = cache
 }
 
 // CreateWallet opens an owned Account for ownerID in currency.
@@ -113,38 +121,69 @@ func (s *Service) Balance(ctx context.Context, id uuid.UUID) (Money, error) {
 
 // DepositResult is a posted deposit: Ledger Transaction id and deposited Money.
 type DepositResult struct {
-	ID    uuid.UUID
-	Money Money
+	ID       uuid.UUID
+	Money    Money
+	Replayed bool
 }
 
 // PaymentResult is a posted Payment: Ledger Transaction id and moved Money.
 type PaymentResult struct {
-	ID    uuid.UUID
-	Money Money
+	ID       uuid.UUID
+	Money    Money
+	Replayed bool
 }
 
 // Payment moves Amount from sourceAccountID to destinationAccountID.
-func (s *Service) Payment(ctx context.Context, sourceAccountID, destinationAccountID uuid.UUID, amount int64, currency string) (PaymentResult, error) {
+func (s *Service) Payment(ctx context.Context, sourceAccountID, destinationAccountID uuid.UUID, amount int64, currency, idemKey string) (PaymentResult, error) {
 	ctx, cancel := withPaymentDeadline(ctx)
 	defer cancel()
 
+	if err := ValidateIdempotencyKey(idemKey); err != nil {
+		return PaymentResult{}, err
+	}
 	if _, err := s.ownedAccount(ctx, sourceAccountID); err != nil {
 		return PaymentResult{}, err
 	}
 
+	scope := PaymentScope(sourceAccountID)
+	fp := PaymentFingerprint(sourceAccountID, destinationAccountID, amount, currency)
+	if rec, ok := s.cacheGet(ctx, scope, idemKey, fp); ok {
+		result, err := replayPaymentResult(rec, amount, currency)
+		if err != nil {
+			return PaymentResult{}, err
+		}
+		return result, nil
+	}
+
 	txID := uuid.New()
-	posted, err := s.payments.CreatePayment(ctx, CreatePaymentParams{
-		ID:                   txID,
-		SourceAccountID:      sourceAccountID,
-		DestinationAccountID: destinationAccountID,
-		Amount:               amount,
-		Currency:             currency,
+	posted, replayed, err := s.payments.CreatePayment(ctx, CreatePaymentParams{
+		ID:                     txID,
+		SourceAccountID:        sourceAccountID,
+		DestinationAccountID:   destinationAccountID,
+		Amount:                 amount,
+		Currency:               currency,
+		IdempotencyScope:       scope,
+		IdempotencyKey:         idemKey,
+		IdempotencyFingerprint: fp,
 	})
 	if err != nil {
+		if errors.Is(err, ErrIdempotencyKeyReused) {
+			return PaymentResult{}, err
+		}
 		if errors.Is(err, ErrAccountNotFound) {
 			return PaymentResult{}, ErrWalletNotFound
 		}
 		if errors.Is(err, ErrInsufficientFunds) {
+			if IsReplayed(err) {
+				return PaymentResult{}, err
+			}
+			s.cachePut(ctx, IdempotencyRecord{
+				Scope:       scope,
+				Key:         idemKey,
+				Operation:   operationPayment,
+				Fingerprint: fp,
+				Outcome:     outcomeInsufficientFunds,
+			})
 			return PaymentResult{}, err
 		}
 		var valid *apperr.ValidationError
@@ -157,9 +196,21 @@ func (s *Service) Payment(ctx context.Context, sourceAccountID, destinationAccou
 		}
 		return PaymentResult{}, fmt.Errorf("wallet: payment: %w", err)
 	}
+	rec := IdempotencyRecord{
+		Scope:               scope,
+		Key:                 idemKey,
+		Operation:           operationPayment,
+		Fingerprint:         fp,
+		Outcome:             outcomeSuccess,
+		LedgerTransactionID: &posted.ID,
+	}
+	if !replayed {
+		s.cachePut(ctx, rec)
+	}
 	return PaymentResult{
-		ID:    posted.ID,
-		Money: Money{Amount: amount, Currency: currency},
+		ID:       posted.ID,
+		Money:    Money{Amount: amount, Currency: currency},
+		Replayed: replayed,
 	}, nil
 }
 
@@ -182,7 +233,10 @@ func mapPaymentValidationFields(v *apperr.ValidationError) error {
 }
 
 // Deposit adds external funds to an owned Account via Settlement.
-func (s *Service) Deposit(ctx context.Context, id uuid.UUID, amount int64, currency string) (DepositResult, error) {
+func (s *Service) Deposit(ctx context.Context, id uuid.UUID, amount int64, currency, idemKey string) (DepositResult, error) {
+	if err := ValidateIdempotencyKey(idemKey); err != nil {
+		return DepositResult{}, err
+	}
 	account, err := s.ownedAccount(ctx, id)
 	if err != nil {
 		return DepositResult{}, err
@@ -201,6 +255,12 @@ func (s *Service) Deposit(ctx context.Context, id uuid.UUID, amount int64, curre
 		return DepositResult{}, err
 	}
 
+	scope := DepositScope(account.ID)
+	fp := DepositFingerprint(account.ID, amount, currency)
+	if rec, ok := s.cacheGet(ctx, scope, idemKey, fp); ok {
+		return replayDepositResult(rec, amount, account.Currency)
+	}
+
 	settlement, err := s.store.SystemAccount(ctx, SettlementAccount, account.Currency)
 	if err != nil {
 		if errors.Is(err, ErrAccountNotFound) {
@@ -210,21 +270,64 @@ func (s *Service) Deposit(ctx context.Context, id uuid.UUID, amount int64, curre
 	}
 
 	txID := uuid.New()
-	posted, err := s.store.PostLedgerTransaction(ctx, PostLedgerTransactionParams{
-		ID:          txID,
-		Description: "deposit",
-		Entries: []EntryInput{
-			{AccountID: settlement.ID, Direction: EntryDirectionDebit, Amount: amount, Currency: account.Currency},
-			{AccountID: account.ID, Direction: EntryDirectionCredit, Amount: amount, Currency: account.Currency},
-		},
+	posted, rec, replayed, err := s.store.DepositIdempotent(ctx, DepositIdempotentParams{
+		LedgerTxID:   txID,
+		AccountID:    account.ID,
+		SettlementID: settlement.ID,
+		Amount:       amount,
+		Currency:     account.Currency,
+		Scope:        scope,
+		Key:          idemKey,
+		Fingerprint:  fp,
 	})
 	if err != nil {
-		return DepositResult{}, fmt.Errorf("wallet: deposit: %w", err)
+		return DepositResult{}, err
 	}
+	if replayed {
+		return replayDepositResult(rec, amount, account.Currency)
+	}
+	s.cachePut(ctx, rec)
 	return DepositResult{
-		ID:    posted.ID,
-		Money: Money{Amount: amount, Currency: account.Currency},
+		ID:       posted.ID,
+		Money:    Money{Amount: amount, Currency: account.Currency},
+		Replayed: false,
 	}, nil
+}
+
+func (s *Service) cacheGet(ctx context.Context, scope, key, fingerprint string) (IdempotencyRecord, bool) {
+	if s.cache == nil {
+		return IdempotencyRecord{}, false
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisCacheTimeout)
+	defer cancel()
+	rec, ok, err := s.cache.Get(cctx, scope, key)
+	rid := httpx.RequestIDFrom(ctx)
+	if err != nil {
+		slog.InfoContext(ctx, "idempotency fast path miss", "reason", "error", "request_id", rid)
+		return IdempotencyRecord{}, false
+	}
+	if !ok {
+		slog.InfoContext(ctx, "idempotency fast path miss", "reason", "absent", "request_id", rid)
+		return IdempotencyRecord{}, false
+	}
+	if rec.Fingerprint != fingerprint {
+		slog.InfoContext(ctx, "idempotency fast path miss", "reason", "fingerprint_mismatch", "request_id", rid)
+		return IdempotencyRecord{}, false
+	}
+	if rec.Outcome == "" {
+		return IdempotencyRecord{}, false
+	}
+	slog.InfoContext(ctx, "idempotency fast path hit", "request_id", rid, "outcome", rec.Outcome)
+	return rec, true
+}
+
+func (s *Service) cachePut(ctx context.Context, rec IdempotencyRecord) {
+	if s.cache == nil || rec.Outcome == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), redisCacheTimeout)
+	defer cancel()
+	_ = s.cache.Put(cctx, rec, idempotencyRetention)
 }
 
 // EntriesPage is one page of owned-Account Entries with an optional next cursor.

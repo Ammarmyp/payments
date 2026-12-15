@@ -127,13 +127,20 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	idemKey, err := parseIdempotencyKey(r)
+	if err != nil {
+		return err
+	}
 	var req depositRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	result, err := h.svc.Deposit(r.Context(), id, req.Amount, req.Currency)
+	result, err := h.svc.Deposit(r.Context(), id, req.Amount, req.Currency, idemKey)
 	if err != nil {
 		return err
+	}
+	if result.Replayed {
+		w.Header().Set(idempotentReplayedHeader, "true")
 	}
 	httpx.WriteJSON(w, r, http.StatusCreated, depositResponse{
 		ID:       result.ID.String(),
@@ -148,6 +155,10 @@ func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	idemKey, err := parseIdempotencyKey(r)
+	if err != nil {
+		return err
+	}
 	var req transferRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
@@ -158,9 +169,15 @@ func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
 		v.Add("destination_wallet_id", "must be a UUID")
 		return v.Err()
 	}
-	result, err := h.svc.Payment(r.Context(), sourceID, destID, req.Amount, req.Currency)
+	result, err := h.svc.Payment(r.Context(), sourceID, destID, req.Amount, req.Currency, idemKey)
 	if err != nil {
+		if IsReplayed(err) {
+			w.Header().Set(idempotentReplayedHeader, "true")
+		}
 		return err
+	}
+	if result.Replayed {
+		w.Header().Set(idempotentReplayedHeader, "true")
 	}
 	httpx.WriteJSON(w, r, http.StatusCreated, transferResponse{
 		ID:       result.ID.String(),
@@ -168,6 +185,14 @@ func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
 		Currency: result.Money.Currency,
 	})
 	return nil
+}
+
+func parseIdempotencyKey(r *http.Request) (string, error) {
+	key := r.Header.Get(idempotencyKeyHeader)
+	if err := ValidateIdempotencyKey(key); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 func (h *Handler) entries(w http.ResponseWriter, r *http.Request) error {

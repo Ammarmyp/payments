@@ -55,9 +55,11 @@ echo
 
 # Several deposits so a small page limit yields a next_cursor.
 for amount in 100 200 300; do
-  echo "==> POST /v1/wallets/${WALLET_ID}/deposits (amount=${amount})"
+  IDEM_KEY="$(python -c 'import uuid; print(uuid.uuid4())')"
+  echo "==> POST /v1/wallets/${WALLET_ID}/deposits (amount=${amount}, Idempotency-Key=${IDEM_KEY})"
   curl -sS -f -X POST "${BASE_URL}/v1/wallets/${WALLET_ID}/deposits" \
     -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: ${IDEM_KEY}" \
     -d "{\"amount\":${amount},\"currency\":\"${CURRENCY}\"}"
   echo
 done
@@ -74,11 +76,25 @@ DEST_BODY="$(curl -sS -f -X POST "${BASE_URL}/v1/wallets" \
 echo "${DEST_BODY}"
 DEST_ID="$(printf '%s' "${DEST_BODY}" | json_field id)"
 
-echo "==> POST /v1/wallets/${WALLET_ID}/transfers (amount=150 -> ${DEST_ID})"
+TRANSFER_KEY="$(python -c 'import uuid; print(uuid.uuid4())')"
+echo "==> POST /v1/wallets/${WALLET_ID}/transfers (amount=150 -> ${DEST_ID}, Idempotency-Key=${TRANSFER_KEY})"
 curl -sS -f -X POST "${BASE_URL}/v1/wallets/${WALLET_ID}/transfers" \
   -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: ${TRANSFER_KEY}" \
   -d "{\"destination_wallet_id\":\"${DEST_ID}\",\"amount\":150,\"currency\":\"${CURRENCY}\"}"
 echo
+
+echo "==> POST /v1/wallets/${WALLET_ID}/transfers replay (same Idempotency-Key)"
+curl -sS -f -D - -o /tmp/wallet-transfer-replay.json -X POST "${BASE_URL}/v1/wallets/${WALLET_ID}/transfers" \
+  -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: ${TRANSFER_KEY}" \
+  -d "{\"destination_wallet_id\":\"${DEST_ID}\",\"amount\":150,\"currency\":\"${CURRENCY}\"}" | tr -d '\r' | grep -i '^Idempotent-Replayed:' || {
+  echo "expected Idempotent-Replayed header on replay" >&2
+  exit 1
+}
+cat /tmp/wallet-transfer-replay.json
+echo
+
 
 echo "==> GET /v1/wallets/${WALLET_ID}/balance (after transfer)"
 curl -sS -f "${BASE_URL}/v1/wallets/${WALLET_ID}/balance"

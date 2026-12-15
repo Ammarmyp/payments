@@ -23,11 +23,11 @@ func TestTransferReturns201(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                40,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d\nbody=%s", rec.Code, http.StatusCreated, rec.Body.String())
 	}
@@ -73,11 +73,11 @@ func TestTransferReturns201(t *testing.T) {
 func TestTransferSourceMissingIs404(t *testing.T) {
 	h := newAPIHandler(t)
 	dst := createWallet(t, h, uuid.New().String(), "USD")
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+uuid.New().String()+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+uuid.New().String()+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -89,22 +89,22 @@ func TestTransferSourceSystemAccountIs404(t *testing.T) {
 		t.Fatalf("SystemAccount: %v", err)
 	}
 	dst := createWallet(t, h, uuid.New().String(), "USD")
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+settlement.ID.String()+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+settlement.ID.String()+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
 func TestTransferMalformedSourceIDIs404(t *testing.T) {
 	h := newAPIHandler(t)
 	dst := createWallet(t, h, uuid.New().String(), "USD")
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/not-a-uuid/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/not-a-uuid/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -114,11 +114,11 @@ func TestTransferRejectsInvalidAmount(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                0,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "amount")
 }
 
@@ -128,11 +128,11 @@ func TestTransferRejectsCurrencyMismatch(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "ETB",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "currency")
 }
 
@@ -141,11 +141,11 @@ func TestTransferRejectsSameAccount(t *testing.T) {
 	src := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": src.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "destination_wallet_id")
 }
 
@@ -154,11 +154,11 @@ func TestTransferDestinationMissingIs404(t *testing.T) {
 	src := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": uuid.New().String(),
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -172,11 +172,11 @@ func TestTransferDestinationSystemAccountIs404(t *testing.T) {
 		t.Fatalf("SystemAccount: %v", err)
 	}
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": settlement.ID.String(),
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -186,11 +186,11 @@ func TestTransferInsufficientFunds(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 50, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                51,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "insufficient_funds", "")
 	assertBalance(t, h, src.ID, 50, "USD")
 	assertBalance(t, h, dst.ID, 0, "USD")
@@ -201,11 +201,11 @@ func TestTransferRejectsMalformedDestinationID(t *testing.T) {
 	src := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": "not-a-uuid",
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "destination_wallet_id")
 }
 
@@ -217,11 +217,11 @@ func TestTransferUnavailable(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusServiceUnavailable, "unavailable", "")
 }
 
@@ -233,11 +233,11 @@ func TestTransferRetriesExhausted(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusServiceUnavailable, "unavailable", "")
 }
 
@@ -249,11 +249,11 @@ func TestTransferOutcomeUnknown(t *testing.T) {
 	dst := createWallet(t, h, uuid.New().String(), "USD")
 	deposit(t, h, src.ID, 100, "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+src.ID+"/transfers", map[string]any{
 		"destination_wallet_id": dst.ID,
 		"amount":                10,
 		"currency":              "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusInternalServerError, "outcome_unknown", "")
 }
 
@@ -261,8 +261,8 @@ type paymentStub struct {
 	err error
 }
 
-func (s paymentStub) CreatePayment(_ context.Context, _ wallet.CreatePaymentParams) (wallet.LedgerTransaction, error) {
-	return wallet.LedgerTransaction{}, s.err
+func (s paymentStub) CreatePayment(_ context.Context, _ wallet.CreatePaymentParams) (wallet.LedgerTransaction, bool, error) {
+	return wallet.LedgerTransaction{}, false, s.err
 }
 
 func newAPIHandlerWithPayments(t *testing.T, payments wallet.PaymentCreator) http.Handler {

@@ -319,10 +319,10 @@ func TestDepositReturns201(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
 		"amount":   1500,
 		"currency": "USD",
-	})
+	}, idemHeaders())
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d\nbody=%s", rec.Code, http.StatusCreated, rec.Body.String())
 	}
@@ -352,10 +352,10 @@ func TestDepositIncreasesBalance(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "ETB")
 
-	dep := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
+	dep := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
 		"amount":   250,
 		"currency": "ETB",
-	})
+	}, idemHeaders())
 	if dep.Code != http.StatusCreated {
 		t.Fatalf("deposit status = %d\nbody=%s", dep.Code, dep.Body.String())
 	}
@@ -380,10 +380,10 @@ func TestDepositRejectsNonPositiveAmount(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
 		"amount":   0,
 		"currency": "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "amount")
 }
 
@@ -391,10 +391,10 @@ func TestDepositRejectsAmountAboveMax(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
 		"amount":   wallet.MaxAmount + 1,
 		"currency": "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "amount")
 }
 
@@ -402,20 +402,20 @@ func TestDepositRejectsCurrencyMismatch(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "USD")
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", map[string]any{
 		"amount":   100,
 		"currency": "ETB",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusUnprocessableEntity, "invalid_input", "currency")
 }
 
-func TestDepositRepeatedCreatesDistinctTransactions(t *testing.T) {
+func TestDepositRepeatedDistinctKeysCreatesDistinctTransactions(t *testing.T) {
 	h := newAPIHandler(t)
 	created := createWallet(t, h, uuid.New().String(), "USD")
 	body := map[string]any{"amount": 10, "currency": "USD"}
 
-	first := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", body)
-	second := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", body)
+	first := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", body, idemHeaders())
+	second := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+created.ID+"/deposits", body, idemHeaders())
 	if first.Code != http.StatusCreated || second.Code != http.StatusCreated {
 		t.Fatalf("statuses = %d, %d\nbodies=%s\n%s", first.Code, second.Code, first.Body.String(), second.Body.String())
 	}
@@ -436,10 +436,10 @@ func TestDepositRepeatedCreatesDistinctTransactions(t *testing.T) {
 
 func TestDepositMissingWalletIs404(t *testing.T) {
 	h := newAPIHandler(t)
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+uuid.New().String()+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+uuid.New().String()+"/deposits", map[string]any{
 		"amount":   100,
 		"currency": "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -451,10 +451,10 @@ func TestDepositSystemAccountIs404(t *testing.T) {
 		t.Fatalf("SystemAccount: %v", err)
 	}
 
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+settlement.ID.String()+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+settlement.ID.String()+"/deposits", map[string]any{
 		"amount":   100,
 		"currency": "USD",
-	})
+	}, idemHeaders())
 	assertAPIError(t, rec, http.StatusNotFound, "not_found", "")
 }
 
@@ -509,10 +509,10 @@ func createWallet(t *testing.T, h http.Handler, ownerID, currency string) wallet
 
 func deposit(t *testing.T, h http.Handler, walletID string, amount int64, currency string) {
 	t.Helper()
-	rec := apiRequest(t, h, http.MethodPost, "/v1/wallets/"+walletID+"/deposits", map[string]any{
+	rec := apiRequestHeaders(t, h, http.MethodPost, "/v1/wallets/"+walletID+"/deposits", map[string]any{
 		"amount":   amount,
 		"currency": currency,
-	})
+	}, map[string]string{"Idempotency-Key": uuid.New().String()})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("deposit status = %d\nbody=%s", rec.Code, rec.Body.String())
 	}
@@ -572,7 +572,16 @@ func newAPIHandler(t *testing.T) http.Handler {
 	return httpx.Chain(mux, httpx.RequestID, httpx.AccessLog(log), httpx.Recover(log))
 }
 
+func idemHeaders() map[string]string {
+	return map[string]string{"Idempotency-Key": uuid.New().String()}
+}
+
 func apiRequest(t *testing.T, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return apiRequestHeaders(t, h, method, path, body, nil)
+}
+
+func apiRequestHeaders(t *testing.T, h http.Handler, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -585,6 +594,9 @@ func apiRequest(t *testing.T, h http.Handler, method, path string, body any) *ht
 	req := httptest.NewRequest(method, path, r)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

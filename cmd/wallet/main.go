@@ -16,6 +16,7 @@ import (
 	"github.com/Ammarmyp/payments/internal/platform/logging"
 	"github.com/Ammarmyp/payments/internal/platform/postgres"
 	"github.com/Ammarmyp/payments/internal/wallet"
+	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -56,6 +57,29 @@ func main() {
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
 
+	var redisCache *wallet.RedisIdempotencyCache
+	if cfg.RedisAddr != "" {
+		rdb := redis.NewClient(&redis.Options{
+			Addr:         cfg.RedisAddr,
+			Password:     cfg.RedisPassword,
+			DB:           cfg.RedisDB,
+			DialTimeout:  50 * time.Millisecond,
+			ReadTimeout:  50 * time.Millisecond,
+			WriteTimeout: 50 * time.Millisecond,
+		})
+		pingCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		pingErr := rdb.Ping(pingCtx).Err()
+		cancel()
+		if pingErr != nil {
+			logger.Warn("redis unavailable at startup; continuing without fast path", "err", pingErr)
+			_ = rdb.Close()
+		} else {
+			redisCache = wallet.NewRedisIdempotencyCache(rdb, "wallet:idem:")
+			svc.SetIdempotencyCache(redisCache)
+			logger.Info("redis idempotency fast path enabled", "addr", cfg.RedisAddr)
+		}
+	}
+
 	mux := http.NewServeMux()
 	wallet.NewHealthHandler(pool, gate).Register(mux)
 	wallet.NewHandler(svc).Register(mux)
@@ -74,6 +98,13 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	purgeCtx, purgeCancel := context.WithCancel(context.Background())
+	purgeDone := make(chan struct{})
+	go func() {
+		defer close(purgeDone)
+		wallet.NewPurgeJob(store, cfg.PurgeInterval, int32(cfg.PurgeBatchSize), logger).Run(purgeCtx)
+	}()
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
@@ -95,6 +126,20 @@ func main() {
 		logger.Error("shutdown failed", "err", err)
 	}
 	logger.Info("server stopped")
+
+	purgeCancel()
+	select {
+	case <-purgeDone:
+		logger.Info("idempotency purge job stopped")
+	case <-shutdownCtx.Done():
+		logger.Warn("idempotency purge job stop timed out")
+	}
+
+	if redisCache != nil {
+		if err := redisCache.Close(); err != nil {
+			logger.Error("redis close failed", "err", err)
+		}
+	}
 
 	// Close the pool last: requests that were still finishing needed it.
 	pool.Close()

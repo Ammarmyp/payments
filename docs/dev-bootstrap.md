@@ -61,14 +61,19 @@ Smoke the process: `GET http://localhost:8081/healthz` and `GET http://localhost
 | `LOG_LEVEL` | Wallet process (`debug`/`info`/`warn`/`error`, default `info`) |
 | `LOG_FORMAT` | Wallet process (`text` or `json`; default `text` in development, `json` in production) |
 | `TEST_DATABASE_URL` | Integration tests (`make test-integration`) |
+| `TEST_REDIS_URL` | Redis idempotency tests (`make test-integration`); e.g. `redis://:payments@localhost:6379/0` |
+| `REDIS_ADDR` | Wallet process optional idempotency fast path (empty disables Redis) |
+| `REDIS_PASSWORD` / `REDIS_DB` | Redis auth for Compose and the Wallet client |
+| `WALLET_IDEMPOTENCY_PURGE_INTERVAL` / `WALLET_IDEMPOTENCY_PURGE_BATCH` | Background purge of expired idempotency keys |
 | `REQUIRE_DB` | Set to `1` by `make test-integration` / CI so a missing `TEST_DATABASE_URL` fails instead of skips. Do not put this in `.env`. |
+| `REQUIRE_REDIS` | Set with `REQUIRE_DB` by `make test-integration` so a missing `TEST_REDIS_URL` fails instead of skips. |
 
 Do not put real secrets in `.env.example`. `.env` is gitignored.
 
 ## Notes
 
 - Init script `deploy/postgres/01-create-database.sql` creates `wallet`, `auth`, and `transfer` databases on first volume create only.
-- Redis and NATS start with compose but are not required for Wallet foundation work yet.
+- Redis starts with compose. Wallet uses it only as an optional idempotency fast path when `REDIS_ADDR` is set; `/readyz` does not depend on Redis. NATS is not required for Wallet yet.
 - Other services: `make migrate-up SERVICE=auth` (builds DB URL from `POSTGRES_USER` / `POSTGRES_PASSWORD`).
 - After changing Wallet migrations or sqlc query files: `make sqlc` (sqlc validates queries against `db/wallet/migrations` `*.up.sql`).
 - New migrations: use `make migrate-new name=...` so names stay zero-padded and sqlc order matches golang-migrate.

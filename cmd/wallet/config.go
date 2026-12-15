@@ -17,6 +17,11 @@ type Config struct {
 	LogFormat       logging.Format
 	DatabaseURL     string
 	DBMaxConns      int
+	RedisAddr       string // empty disables the idempotency fast path
+	RedisPassword   string
+	RedisDB         int
+	PurgeInterval   time.Duration
+	PurgeBatchSize  int
 }
 
 // loadConfig reads the configuration. Everything has a sensible default except
@@ -28,8 +33,13 @@ func loadConfig(env *config.Env) (Config, error) {
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		// Keep DATABASE_URL: shared with migrations and .env.example.
-		DatabaseURL: env.Required("DATABASE_URL"),
-		DBMaxConns:  env.Int("DATABASE_MAX_CONNS", 10),
+		DatabaseURL:    env.Required("DATABASE_URL"),
+		DBMaxConns:     env.Int("DATABASE_MAX_CONNS", 10),
+		RedisAddr:      env.String("REDIS_ADDR", ""),
+		RedisPassword:  env.String("REDIS_PASSWORD", ""),
+		RedisDB:        env.Int("REDIS_DB", 0),
+		PurgeInterval:  env.Duration("WALLET_IDEMPOTENCY_PURGE_INTERVAL", time.Hour),
+		PurgeBatchSize: env.Int("WALLET_IDEMPOTENCY_PURGE_BATCH", 100),
 	}
 
 	// Text logs for humans in development, JSON for log collectors in production.
@@ -41,6 +51,12 @@ func loadConfig(env *config.Env) (Config, error) {
 
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("DATABASE_MAX_CONNS", "must be between 1 and 100")
+	}
+	if c.PurgeBatchSize < 1 || c.PurgeBatchSize > 10_000 {
+		env.Invalid("WALLET_IDEMPOTENCY_PURGE_BATCH", "must be between 1 and 10000")
+	}
+	if c.RedisDB < 0 || c.RedisDB > 15 {
+		env.Invalid("REDIS_DB", "must be between 0 and 15")
 	}
 	return c, env.Err()
 }

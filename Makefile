@@ -69,12 +69,13 @@ sqlc:
 # Unit-friendly: clear DB gate env so Postgres suites skip even if .env exports them.
 # PowerShell clears vars (POSIX VAR=cmd and Make 3.81 empty overrides are unreliable on Windows).
 test:
-	powershell -NoProfile -Command "$$env:REQUIRE_DB=''; $$env:TEST_DATABASE_URL=''; go test ./..."
+	powershell -NoProfile -Command "$$env:REQUIRE_DB=''; $$env:REQUIRE_REDIS=''; $$env:TEST_DATABASE_URL=''; $$env:TEST_REDIS_URL=''; go test ./..."
 
-# Required integration: fail if TEST_DATABASE_URL is missing (Go) or unset in .env (Make).
+# Required integration: fail if TEST_DATABASE_URL / TEST_REDIS_URL missing when suites need them.
 test-integration:
 	$(call require_test_database_url)
-	powershell -NoProfile -Command "$$env:REQUIRE_DB='1'; go test ./..."
+	$(if $(strip $(TEST_REDIS_URL)),,$(error TEST_REDIS_URL is not set in .env))
+	powershell -NoProfile -Command "$$env:REQUIRE_DB='1'; $$env:REQUIRE_REDIS='1'; go test ./..."
 
 # Build then run Wallet against the local database, stamped with VERSION.
 run-wallet:

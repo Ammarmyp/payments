@@ -123,6 +123,17 @@ type Entry struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type IdempotencyKey struct {
+	Scope               string
+	Key                 string
+	Operation           string
+	Fingerprint         string
+	Outcome             pgtype.Text
+	LedgerTransactionID *uuid.UUID
+	CreatedAt           pgtype.Timestamptz
+	RetainedUntil       pgtype.Timestamptz
+}
+
 type Transaction struct {
 	ID          uuid.UUID
 	Description string
